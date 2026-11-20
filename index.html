@@ -379,6 +379,14 @@ catch(e){document.documentElement.setAttribute("data-theme","light");}</script>
      into the label row and balloon it to 200px tall */
   .dactions{display:flex;gap:8px;flex-wrap:wrap;padding:0 13px 12px}
   .dactions .btn2{flex:0 0 auto}
+  .rhist{border-top:1px solid var(--line-2);padding:10px 13px 12px;display:flex;flex-direction:column;gap:4px}
+  .rh-avg{font-size:12.5px;color:var(--muted);margin-bottom:4px}
+  .rh-avg b{color:var(--ink)}
+  .rh-row{display:flex;align-items:baseline;gap:10px;font-size:12.5px}
+  .rh-l{font-weight:600;flex:0 0 auto}
+  .rh-row.now .rh-l{color:var(--accent)}
+  .rh-w{flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rh-d{font-variant-numeric:tabular-nums;font-weight:600;flex:0 0 auto}
   .steps{display:flex;flex-direction:column}
   .step{display:flex;align-items:center;gap:10px;padding:9px 13px;border-bottom:1px solid var(--line-2)}
   .step .sck{width:18px;height:18px;border-radius:50%;border:2px solid var(--muted);display:grid;place-items:center;background:none;color:transparent;flex:0 0 auto}
@@ -677,6 +685,7 @@ catch(e){document.documentElement.setAttribute("data-theme","light");}</script>
         <label class="addlist autoref" title="How often this device re-reads To Do and your synced lists"><svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg> Auto-refresh
           <select id="autoRefSel"><option value="0">Off</option><option value="30">30 sec</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="900">15 min</option></select></label>
         <button class="addlist" id="remindersBtn"><svg class="icon" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg> Reminder notifications</button>
+        <button class="addlist" id="exportCloudBtn" title="Download every list, task, step, note and synced setting as one file for Smart To Do Cloud"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg> Export everything</button>
         <button class="addlist" id="voiceModelBtn"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg> Voice model</button>
       </div>
     </section>
@@ -1280,7 +1289,25 @@ function applyAndRender(){
 }
 
 /* ---------------- task list render ---------------- */
-function taskTotalMs(id){let ms=0;for(const r of TIMELOG)if(r.taskId===id)ms+=r.ms||0;return ms;}
+/* Rounds: a task can be run more than once (finish it, reopen it a month later). A round marker
+   {kind:"round",taskId,at} in TIMELOG closes the current round; time logged after it is a new
+   clock. The markers ride in time-log.json, so every device sees the same rounds.            */
+function isRoundMark(r){return r&&r.kind==="round";}
+function roundStartMs(id){let at=0;for(const r of TIMELOG)if(isRoundMark(r)&&r.taskId===id&&r.at>at)at=r.at;return at;}
+function taskTotalMs(id){const from=roundStartMs(id);let ms=0;   // current round only
+  for(const r of TIMELOG)if(!isRoundMark(r)&&r.taskId===id&&(r.end||r.start)>from)ms+=r.ms||0;return ms;}
+function taskRounds(id){                                 // oldest first; the last one is the open round
+  const marks=TIMELOG.filter(r=>isRoundMark(r)&&r.taskId===id).map(r=>r.at).sort((a,b)=>a-b);
+  const rounds=marks.map(at=>({closedAt:at,ms:0,sessions:0,first:0}));rounds.push({closedAt:0,ms:0,sessions:0,first:0});
+  for(const r of TIMELOG){if(isRoundMark(r)||r.taskId!==id)continue;
+    const when=r.end||r.start;let i=marks.findIndex(at=>when<=at);if(i<0)i=marks.length;
+    const R=rounds[i];R.ms+=r.ms||0;R.sessions++;if(!R.first||r.start<R.first)R.first=r.start;}
+  return rounds;
+}
+function newRound(t){
+  TIMELOG.push({id:"tr_"+Date.now().toString(36)+"_"+Math.floor(Math.random()*1e4),kind:"round",taskId:t.id,title:t.title,at:Date.now()});
+  saveTimelog();
+}
 function runningPill(t){                                 // live-ticking elapsed chip, tied to its own task
   const p=el("span","pill running");p.title="Timer running";
   p.innerHTML='<span class="rdot"></span>'+svg(IC.clock);
@@ -2179,7 +2206,7 @@ function dayStart(d){const x=new Date(d);x.setHours(0,0,0,0);return x.getTime();
 function dayEnd(d){const x=new Date(d);x.setHours(23,59,59,999);return x.getTime();}
 function summarize(fromMs,toMs,sortKey){
   const by={};
-  for(const r of TIMELOG){const when=r.end||r.start;if(when<fromMs||when>toMs)continue;
+  for(const r of TIMELOG){if(isRoundMark(r))continue;const when=r.end||r.start;if(when<fromMs||when>toMs)continue;
     const k=r.taskId||("t:"+r.title)||r.id;
     if(!by[k])by[k]={taskId:r.taskId,title:r.title,listName:r.listName,ms:0,count:0};
     by[k].ms+=r.ms||0;by[k].count++;if(r.title)by[k].title=r.title;if(r.listName)by[k].listName=r.listName;
@@ -2493,7 +2520,12 @@ function suggestName(){
 function patchTask(t,body){queueOp({type:"patch",listId:t._listId,taskId:t.id,body});applyAndRender();if(detailTask===t)fillDetail(t);}
 function toggleDone(t){const to=t.status==="completed"?"notStarted":"completed";
   if(to==="completed"&&timerOn(t.id))stopTimer(t.id,true);   // completing stops & logs this task's timer
-  patchTask(t,{status:to});toast(to==="completed"?"Completed ✓":"Reopened");}
+  let fresh=false;
+  if(to==="notStarted"&&taskTotalMs(t.id)>0){              // reopened on a later day = another run of it: new clock
+    const doneAt=graphMs(t.completedDateTime);              // a same-day reopen is treated as an undo
+    if(doneAt&&dayStart(doneAt)<dayStart(Date.now())){newRound(t);fresh=true;}   // To Do often stores only the date, so mark at now
+  }
+  patchTask(t,{status:to});toast(to==="completed"?"Completed ✓":(fresh?"Reopened · new time round":"Reopened"));}
 function toggleStar(t){patchTask(t,{importance:t.importance==="high"?"normal":"high"});}
 function addTask(){
   const raw=$("#addText").value.trim();if(!raw){$("#addText").focus();return;}
@@ -2859,15 +2891,40 @@ function fillDetail(t){
   const running=timerOn(t.id);
   const tSec=el("div","dsection");
   const tRow=el("div","drow noline");
-  const totMs=taskTotalMs(t.id);
-  tRow.innerHTML=`<span class="ic">${svg(IC.clock)}</span><div class="rlabel">Time tracking<small>${totMs>=1000?fmtDur(totMs)+" logged so far":"Logs elapsed time into notes when stopped"}</small></div>`;
+  const totMs=taskTotalMs(t.id),rounds=taskRounds(t.id),past=rounds.slice(0,-1).filter(r=>r.ms>0);
+  const rnd=past.length?"Round "+(past.length+1)+" · ":"";
+  tRow.innerHTML=`<span class="ic">${svg(IC.clock)}</span><div class="rlabel">Time tracking<small>${totMs>=1000?rnd+fmtDur(totMs)+" logged this round":(past.length?rnd+"new clock, nothing logged yet":"Logs elapsed time into notes when stopped")}</small></div>`;
   const tval=el("span","tval");tval.id="detailTimerVal";tval.textContent=running?fmtClock(elapsedMsFor(t.id)):"";
   tRow.appendChild(tval);tSec.appendChild(tRow);
   const tAct=el("div","dactions");                    // buttons on their own wrapping line
   const tbtn=el("button","btn2"+(running?"":" primary"));tbtn.textContent=running?"Stop":"Start timer";
   tbtn.onclick=()=>{running?stopTimer(t.id,true):startTimer(t);};
   const addT=el("button","btn2 sm");addT.textContent="＋ Add time";addT.title="Log time manually";addT.onclick=()=>openAddTime(t);
-  tAct.append(tbtn,addT);tSec.appendChild(tAct);b.appendChild(tSec);
+  tAct.append(tbtn,addT);
+  if(totMs>=1000&&!running){                          // close this run; the next one starts at zero
+    const nr=el("button","btn2 sm");nr.textContent="↻ New round";nr.title="Reset the clock — this round's time is kept in the history";
+    nr.onclick=()=>{if(!confirm(`Start a new round for “${t.title}”?\n\nThis round (${fmtDur(totMs)}) is saved to the history and the clock starts again at zero.`))return;
+      newRound(t);toast("New round started");applyAndRender();fillDetail(t);};
+    tAct.appendChild(nr);
+  }
+  tSec.appendChild(tAct);
+  if(past.length){                                     // history of finished rounds + averages
+    const fd=ms=>new Date(ms).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
+    const days=r=>Math.max(1,Math.ceil((r.closedAt-r.first)/864e5));
+    const avgMs=past.reduce((s,r)=>s+r.ms,0)/past.length,avgDays=past.reduce((s,r)=>s+days(r),0)/past.length;
+    const h=el("div","rhist");
+    const sum=el("div","rh-avg");
+    sum.innerHTML=`Average per round: <b>${fmtDur(avgMs)}</b> · ~${Math.round(avgDays)} day${Math.round(avgDays)===1?"":"s"} start to finish <span>(${past.length} finished round${past.length>1?"s":""})</span>`;
+    h.appendChild(sum);
+    const cur=rounds[rounds.length-1];
+    const rows=[{label:"Round "+(past.length+1),when:cur.first?"since "+fd(cur.first):"not started",ms:cur.ms,now:true}]
+      .concat(past.map((r,i)=>({label:"Round "+(i+1),when:fd(r.first)+" – "+fd(r.closedAt)+" · "+days(r)+"d · "+r.sessions+" session"+(r.sessions>1?"s":""),ms:r.ms})).reverse());
+    rows.forEach(r=>{const row=el("div","rh-row"+(r.now?" now":""));
+      row.innerHTML=`<span class="rh-l"></span><span class="rh-w"></span><span class="rh-d">${r.ms>=1000?fmtDur(r.ms):"—"}</span>`;
+      row.querySelector(".rh-l").textContent=r.label;row.querySelector(".rh-w").textContent=r.when;h.appendChild(row);});
+    tSec.appendChild(h);
+  }
+  b.appendChild(tSec);
 
   // steps
   const sSec=el("div","dsection");const sWrap=el("div","steps");
@@ -3635,6 +3692,7 @@ function wireUi(){
   $("#dedupeBtn").onclick=()=>{closeSide();cleanupDuplicates();};
   $("#voiceModelBtn").onclick=()=>{closeSide();openVoiceSettings();};
   $("#remindersBtn").onclick=()=>{closeSide();openReminderSettings();};
+  $("#exportCloudBtn").onclick=()=>{closeSide();exportEverything();};
   $("#autoRefSel").value=String(AUTO_REF_SEC);
   if(!$("#autoRefSel").value)$("#autoRefSel").value="60";
   $("#autoRefSel").onchange=e=>{AUTO_REF_SEC=+e.target.value;try{localStorage.setItem(LS_AUTOREF,String(AUTO_REF_SEC));}catch(_){}
@@ -3692,7 +3750,7 @@ boot();
 /* Which copy of the app is actually running. A stale service-worker/browser copy looks
    exactly like a change that never shipped, so the build is on screen (sidebar, under
    Maintenance) and in the console to settle that question in one glance. */
-const APP_BUILD="v24 — auto-refresh";
+const APP_BUILD="v25 — time rounds + export";
 try{$("#buildTag").textContent="Build "+APP_BUILD;console.log("Smart To Do build",APP_BUILD);}catch(_){}
 if("serviceWorker" in navigator)window.addEventListener("load",()=>{
   const had=!!navigator.serviceWorker.controller;      // false on the very first install — not an update
@@ -3747,6 +3805,34 @@ document.addEventListener("visibilitychange",()=>{   // back to the app after a 
    Each device opts in on its own: the subscription belongs to the browser. */
 const PUSH_URL=String(CFG.pushUrl||"").replace(/\/+$/,"");
 const PUSH_OK=!!PUSH_URL&&"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+/* ---------------- export for Smart To Do Cloud ----------------
+   Reads every list and task fresh from To Do (times forced to UTC so nothing shifts),
+   plus the five OneDrive app-folder files, and downloads them as one JSON file. The
+   cloud app's Passkeys & backup → Import loads it with the same task ids, so focus
+   lists, the time log and manual order still line up. Read-only: nothing is changed. */
+async function exportEverything(){
+  if(!requireOnline())return;
+  toast("Exporting — reading every list from To Do…");
+  const H={headers:{Prefer:'outlook.timezone="UTC"'}};
+  const all=async path=>{let out=[],next=path;while(next){const j=await gfetch(next,H);out=out.concat(j.value||[]);next=j["@odata.nextLink"]||null;}return out;};
+  try{
+    const lists=await all("/me/todo/lists");
+    const out={format:"todo-export",version:1,exportedAt:new Date().toISOString(),lists:[],prefs:{}};
+    for(const L of lists){
+      const tasks=await all(`/me/todo/lists/${L.id}/tasks?$top=100&$expand=checklistItems`);
+      out.lists.push({id:L.id,displayName:L.displayName,wellknownListName:L.wellknownListName,isOwner:L.isOwner,isShared:L.isShared,tasks});
+    }
+    for(const name of ["focus.json","smart-lists.json","time-log.json","task-order.json","sidebar.json"]){
+      try{out.prefs[name]=await gfetch(`/me/drive/special/approot:/${name}:/content`);}catch(e){if(e.status!==404)throw e;}
+    }
+    const n=out.lists.reduce((s,L)=>s+L.tasks.length,0);
+    const blob=new Blob([JSON.stringify(out)],{type:"application/json"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`smart-todo-export-${todayISO()}.json`;
+    document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);
+    toast(`Exported ${out.lists.length} lists · ${n} tasks`);
+  }catch(e){error("Export failed: "+(e.message||e));}
+}
+
 const LS_PUSH="smarttodo.push.v1";
 const b64uBytes=s=>{const b=atob(s.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(s.length/4)*4,"="));return Uint8Array.from(b,c=>c.charCodeAt(0));};
 function deviceName(){
