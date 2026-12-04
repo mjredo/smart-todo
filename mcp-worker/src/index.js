@@ -75,8 +75,10 @@ const notesOf = t => {
 /* Manoj's order: site visits, then calls / emails / texts, then everything else. */
 const SITE_RE = /#(site|visit|walk|inspect(ion)?)(\s|$)|\bsite visit\b|\bwalk[- ]?through\b|\binspection\b|\bmeet\b.*\b(at|on) (site|the site)\b/i;
 const PHONE_RE = /#(call|email|text|whatsapp)(\s|$)/i;
-function category(t) {
-  if (SITE_RE.test(t.title)) return "site";
+const SITE_FOCUS_RE = /site/i;   // a focus list such as "Site Visit Tasks" marks its tasks as site visits
+function category(t, focusNames) {
+  const f = focusNames || t._focus || [];
+  if (SITE_RE.test(t.title) || f.some(n => SITE_FOCUS_RE.test(n))) return "site";
   if (PHONE_RE.test(t.title)) return "comms";
   return "other";
 }
@@ -85,7 +87,7 @@ const CAT_ORDER = { site: 0, comms: 1, other: 2 };
 function brief(t, focusNames, previewChars = 300) {
   const out = {
     id: t.id, num: t.num ?? null, title: t.title, list: t._listName, status: t.status,
-    due: dueOf(t), importance: t.importance || "normal", category: category(t),
+    due: dueOf(t), importance: t.importance || "normal", category: category(t, focusNames),
   };
   if (t.isReminderOn && t.reminderDateTime) out.reminder = t.reminderDateTime;
   if (focusNames && focusNames.length) out.focus = focusNames;
@@ -139,7 +141,7 @@ function withClaudeTag(title) { return /#Claude(\s|$)/i.test(title) ? title : `$
 const TOOLS = [
   {
     name: "get_day",
-    description: "Manoj's task plan for a day (default today, Los Angeles time): open tasks due that day plus anything overdue, sorted the way he works — site visits first, then calls/emails/texts, then everything else — plus his Claude focus list. Start here for 'what's on today'.",
+    description: "Manoj's task plan for a day (default today, Los Angeles time): open tasks due that day plus anything overdue, sorted the way he works — site visits first (#site tag or the 'Site Visit Tasks' focus list), then calls/emails/texts, then everything else — plus his Claude focus list. Each task lists the focus lists it is on. Start here for 'what's on today'.",
     inputSchema: { type: "object", properties: {
       date: { type: "string", description: "YYYY-MM-DD; defaults to today" },
       include_overdue: { type: "boolean", description: "default true" },
@@ -151,6 +153,7 @@ const TOOLS = [
       const [A, focus] = await Promise.all([loadAll(st), focusLists(st)]);
       const fi = focusIndex(focus);
       const over = a.include_overdue !== false;
+      for (const t of A.tasks) t._focus = fi[t.id] || [];
       const due = A.tasks.filter(t => isOpen(t) && dueOf(t) && (dueOf(t) === day || (over && dueOf(t) < day)));
       due.sort((x, y) => CAT_ORDER[category(x)] - CAT_ORDER[category(y)] || String(dueOf(x)).localeCompare(String(dueOf(y))) || (x.importance === "high" ? -1 : 0) - (y.importance === "high" ? -1 : 0));
       const claude = focus.find(l => /^claude$/i.test(l.name));
@@ -164,7 +167,7 @@ const TOOLS = [
         calls_emails_texts: group("comms"),
         other: group("other"),
         claude_focus_list: claudeTasks.map(slim),
-        note: "Categories come from title tags (#call/#email/#text = comms; #site/#visit or 'site visit'/'inspection' = site). Read a task's full notes with get_task.",
+        note: "Site visits = tasks tagged #site/#visit or in the 'Site Visit Tasks' focus list; comms = #call/#email/#text/#whatsapp. Focus lists (e.g. Claude, Focus, Site Visit Tasks) are Manoj's workable lists for the day. Read a task's full notes with get_task.",
       };
     },
   },

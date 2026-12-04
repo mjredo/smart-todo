@@ -20,7 +20,7 @@ const tasks = {
   ],
   LP: [{ id: "t6", num: ++n, title: "Old done", status: "completed", dueDateTime: due(d(-2)) }],
 };
-const focus = { lists: [{ name: "Claude", taskIds: ["t3", "t5"] }, { name: "Focus", taskIds: ["t1"] }] };
+const focus = { lists: [{ name: "Claude", taskIds: ["t3", "t5"] }, { name: "Focus", taskIds: ["t1"] }, { name: "Site Visit Tasks", taskIds: ["t3"] }] };
 const log = [];
 
 const ST = {
@@ -87,13 +87,13 @@ assert.ok(tl.result.tools.every(t => !("run" in t)));
 // get_day: order site → comms → other; overdue included; future excluded; Claude list
 let r = await call("get_day", {});
 assert.ok(!r.err, r.text);
-assert.deepEqual(r.data.site_visits.map(t => t.num), [1]);
 assert.deepEqual(r.data.calls_emails_texts.map(t => t.num), [2, 4]);
-assert.deepEqual(r.data.other.map(t => t.num), [3]);
+assert.deepEqual(r.data.site_visits.map(t => t.num), [3, 1]);  // high first; t3 via the Site Visit Tasks focus list
+assert.deepEqual(r.data.other.map(t => t.num), []);
 assert.deepEqual(r.data.claude_focus_list.map(t => t.num), [3, 5]);
 assert.equal(r.data.site_visits[0].notes_preview, undefined);
 r = await call("get_day", { previews: true });
-assert.match(r.data.site_visits[0].notes_preview, /Check crane/);
+assert.match(r.data.site_visits.find(t => t.num === 1).notes_preview, /Check crane/);
 
 // find_tasks
 r = await call("find_tasks", { list: "2406" }); assert.equal(r.data.count, 3);
