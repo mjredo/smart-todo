@@ -318,6 +318,42 @@ const TOOLS = [
     },
   },
   {
+    name: "daily_log",
+    description: "Everything that happened in Smart To Do on a day (default yesterday, Los Angeles time): every note entry, grouped by project and task in time order, plus tasks completed, created, reopened or moved, and what is still open and due that day. This replaces the OneNote daily activity page (CreateDailyNotes) as the daily briefing's task-activity input.",
+    inputSchema: { type: "object", properties: {
+      date: { type: "string", description: "YYYY-MM-DD; defaults to yesterday" },
+      max_note_chars: { type: "integer", description: "per entry, default 1500" },
+    } },
+    annotations: { readOnlyHint: true },
+    async run(st, a) {
+      let day = a.date;
+      if (day) checkYmd(day, "date");
+      else { const d = new Date(todayYmd() + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); day = d.toISOString().slice(0, 10); }
+      const r = await st.get("/api/daily?date=" + day);
+      const max = a.max_note_chars || 1500;
+      const time = (ms) => ms ? new Date(ms).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }) : null;
+      const projects = {};
+      for (const n of r.notes || []) {
+        const P = (projects[n.list || "(no list)"] = projects[n.list || "(no list)"] || {});
+        const key = `#${n.num} ${n.title}`;
+        const T = (P[key] = P[key] || { num: n.num, title: n.title, status: n.status, entries: [] });
+        T.entries.push({ time: time(n.at), who: n.who || undefined, place: n.place || undefined, kind: n.kind === "time" ? "time" : undefined, text: String(n.text || "").slice(0, max) });
+      }
+      const byKind = (k) => (r.events || []).filter((e) => e.kind === k).map((e) => ({ num: e.num ?? null, title: e.title, list: e.list, time: new Date(e.at).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }) }));
+      const out = {
+        date: r.date,
+        note_entries: (r.notes || []).length,
+        projects: Object.fromEntries(Object.entries(projects).map(([list, tasks]) => [list, Object.values(tasks)])),
+        completed: byKind("completed"),
+        created: byKind("created"),
+        reopened: byKind("reopened"),
+        moved: byKind("moved"),
+        still_open_and_due: (r.dueOpen || []).map((t) => ({ num: t.num, title: t.title, list: t.list })),
+      };
+      return out;
+    },
+  },
+  {
     name: "recent_notes",
     description: "Newest note entries across all tasks (or one list / a search word) — useful to see what happened lately on a project.",
     inputSchema: { type: "object", properties: {

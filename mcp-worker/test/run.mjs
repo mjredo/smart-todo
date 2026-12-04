@@ -54,6 +54,12 @@ const ST = {
     if (/\/history$/.test(p)) return J({ value: [{ kind: "created" }] });
     if (p === "/api/me/drive/special/approot:/focus.json:/content") return J(focus);
     if (p === "/api/notes") return J({ value: [], more: false, q: u.searchParams.get("list") });
+    if (p === "/api/daily") return J({ date: u.searchParams.get("date"),
+      notes: [{ taskId: "t1", listId: "L1811", at: Date.parse(today + "T17:05:00Z"), stamp: "x", who: "Brian", place: null, kind: "note", text: "Beam is set.", title: "Site visit — steel beam #site", num: 1, status: "notStarted", list: "1811" },
+              { taskId: "t1", listId: "L1811", at: Date.parse(today + "T18:00:00Z"), stamp: "y", who: null, place: null, kind: "time", text: "⏱ 0h 30m", title: "Site visit — steel beam #site", num: 1, status: "notStarted", list: "1811" },
+              { taskId: "t3", listId: "L2406", at: Date.parse(today + "T19:00:00Z"), stamp: "z", who: null, place: null, kind: "note", text: "Casner invoices reviewed.", title: "Review Casner invoices", num: 3, status: "notStarted", list: "2406" }],
+      events: [{ at: today + "T20:00:00Z", kind: "completed", taskId: "t6", title: "Old done", num: 6, list: "Personal" }, { at: today + "T20:05:00Z", kind: "created", taskId: "t9", title: "New thing", num: 9, list: "2406" }],
+      dueOpen: [{ taskId: "t3", title: "Review Casner invoices", num: 3, list: "2406" }] });
     return J({ error: "not found" }, 404);
   },
 };
@@ -81,7 +87,7 @@ assert.equal(init.result.serverInfo.name, "smart-todo");
 const note = await worker.fetch(new Request(base, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }), env);
 assert.equal(note.status, 202);
 const tl = await rpc("tools/list");
-assert.deepEqual(tl.result.tools.map(t => t.name), ["get_day", "list_lists", "find_tasks", "get_task", "add_note", "update_task", "create_task", "recent_notes"]);
+assert.deepEqual(tl.result.tools.map(t => t.name), ["get_day", "list_lists", "find_tasks", "get_task", "add_note", "update_task", "create_task", "daily_log", "recent_notes"]);
 assert.ok(tl.result.tools.every(t => !("run" in t)));
 
 // get_day: order site → comms → other; overdue included; future excluded; Claude list
@@ -134,6 +140,21 @@ r = await call("create_task", { list: "nope", title: "x" }); assert.ok(r.err);
 
 // recent_notes
 r = await call("recent_notes", { list: "1811" }); assert.equal(r.data.q, "L1811");
+
+// daily_log: defaults to yesterday, groups by project and task
+r = await call("daily_log", {});
+assert.ok(!r.err, r.text);
+assert.equal(r.data.date, d(-1));
+assert.equal(r.data.note_entries, 3);
+assert.deepEqual(Object.keys(r.data.projects), ["1811", "2406"]);
+assert.equal(r.data.projects["1811"][0].entries.length, 2);
+assert.equal(r.data.projects["1811"][0].entries[0].who, "Brian");
+assert.equal(r.data.projects["1811"][0].entries[1].kind, "time");
+assert.equal(r.data.completed[0].title, "Old done");
+assert.equal(r.data.created[0].list, "2406");
+assert.equal(r.data.still_open_and_due[0].num, 3);
+r = await call("daily_log", { date: "2026-12-03" }); assert.equal(r.data.date, "2026-12-03");
+r = await call("daily_log", { date: "12/3" }); assert.ok(r.err);
 
 // unknown method / tool
 assert.equal((await rpc("bogus")).error.code, -32601);
