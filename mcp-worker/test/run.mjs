@@ -66,7 +66,9 @@ async function rpc(method, params) {
 }
 const call = async (name, args) => {
   const r = await rpc("tools/call", { name, arguments: args });
-  return { err: r.result.isError, data: r.result.structuredContent, text: r.result.content[0].text };
+  const text = r.result.content[0].text;
+  let data; try { data = JSON.parse(text); } catch (_) { data = null; }
+  return { err: r.result.isError, data, text };
 };
 
 // auth
@@ -85,10 +87,12 @@ assert.ok(tl.result.tools.every(t => !("run" in t)));
 // get_day: order site → comms → other; overdue included; future excluded; Claude list
 let r = await call("get_day", {});
 assert.ok(!r.err, r.text);
-assert.deepEqual(r.data.site_visits.map(t => t.id), ["t1"]);
-assert.deepEqual(r.data.calls_emails_texts.map(t => t.id), ["t2", "t4"]);
-assert.deepEqual(r.data.other.map(t => t.id), ["t3"]);
-assert.deepEqual(r.data.claude_focus_list.map(t => t.id), ["t3", "t5"]);
+assert.deepEqual(r.data.site_visits.map(t => t.num), [1]);
+assert.deepEqual(r.data.calls_emails_texts.map(t => t.num), [2, 4]);
+assert.deepEqual(r.data.other.map(t => t.num), [3]);
+assert.deepEqual(r.data.claude_focus_list.map(t => t.num), [3, 5]);
+assert.equal(r.data.site_visits[0].notes_preview, undefined);
+r = await call("get_day", { previews: true });
 assert.match(r.data.site_visits[0].notes_preview, /Check crane/);
 
 // find_tasks

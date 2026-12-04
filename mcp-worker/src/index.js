@@ -82,7 +82,7 @@ function category(t) {
 }
 const CAT_ORDER = { site: 0, comms: 1, other: 2 };
 
-function brief(t, focusNames) {
+function brief(t, focusNames, previewChars = 300) {
   const out = {
     id: t.id, num: t.num ?? null, title: t.title, list: t._listName, status: t.status,
     due: dueOf(t), importance: t.importance || "normal", category: category(t),
@@ -90,7 +90,7 @@ function brief(t, focusNames) {
   if (t.isReminderOn && t.reminderDateTime) out.reminder = t.reminderDateTime;
   if (focusNames && focusNames.length) out.focus = focusNames;
   const n = notesOf(t);
-  if (n) out.notes_preview = n.slice(0, 300);
+  if (n && previewChars > 0) out.notes_preview = n.slice(0, previewChars);
   return out;
 }
 
@@ -143,6 +143,7 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {
       date: { type: "string", description: "YYYY-MM-DD; defaults to today" },
       include_overdue: { type: "boolean", description: "default true" },
+      previews: { type: "boolean", description: "include a short note preview per task (default false; use get_task for full notes)" },
     } },
     annotations: { readOnlyHint: true },
     async run(st, a) {
@@ -154,13 +155,15 @@ const TOOLS = [
       due.sort((x, y) => CAT_ORDER[category(x)] - CAT_ORDER[category(y)] || String(dueOf(x)).localeCompare(String(dueOf(y))) || (x.importance === "high" ? -1 : 0) - (y.importance === "high" ? -1 : 0));
       const claude = focus.find(l => /^claude$/i.test(l.name));
       const claudeTasks = claude ? A.tasks.filter(t => isOpen(t) && claude.taskIds.includes(t.id)) : [];
-      const group = c => due.filter(t => category(t) === c).map(t => brief(t, fi[t.id]));
+      const pv = a.previews ? 160 : 0;
+      const slim = t => { const b = brief(t, fi[t.id], pv); delete b.id; if (b.importance === "normal") delete b.importance; if (b.status === "notStarted") delete b.status; return b; };
+      const group = c => due.filter(t => category(t) === c).map(slim);
       return {
         date: day,
         site_visits: group("site"),
         calls_emails_texts: group("comms"),
         other: group("other"),
-        claude_focus_list: claudeTasks.map(t => brief(t, fi[t.id])),
+        claude_focus_list: claudeTasks.map(slim),
         note: "Categories come from title tags (#call/#email/#text = comms; #site/#visit or 'site visit'/'inspection' = site). Read a task's full notes with get_task.",
       };
     },
@@ -208,7 +211,7 @@ const TOOLS = [
         ts = ts.filter(t => { const h = (t.title + "\n" + notesOf(t)).toLowerCase(); return words.every(w => h.includes(w)); });
       }
       const lim = Math.min(200, a.limit || 40);
-      return { count: ts.length, tasks: ts.slice(0, lim).map(t => brief(t, fi[t.id])), more: ts.length > lim };
+      return { count: ts.length, tasks: ts.slice(0, lim).map(t => brief(t, fi[t.id], 160)), more: ts.length > lim };
     },
   },
   {
@@ -359,7 +362,8 @@ async function handleRpc(msg, env) {
       if (!tool) return err(-32602, "Unknown tool: " + (params && params.name));
       try {
         const res = await tool.run(api(env), (params && params.arguments) || {});
-        return ok({ content: [{ type: "text", text: JSON.stringify(res, null, 1) }], structuredContent: res, isError: false });
+        // Text only (no structuredContent copy) and compact, so a full day fits in one reply.
+        return ok({ content: [{ type: "text", text: JSON.stringify(res) }], isError: false });
       } catch (e) {
         return ok({ content: [{ type: "text", text: String(e.message || e) }], isError: true });
       }
