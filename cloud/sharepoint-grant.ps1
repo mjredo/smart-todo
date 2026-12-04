@@ -13,7 +13,7 @@ $TenantId = "16cb84d0-6951-4257-b7aa-80657cdaebb5"
 $AppId    = "cce7b33a-e049-4ee1-9859-a8d6a6b38a0e"   # Smart To Do
 $Host_    = "mjpropertyinvestmentsllc.sharepoint.com"
 # Active projects. Add or remove paths as projects start and finish.
-$Sites = @("/sites/627", "/sites/1811", "/sites/2203", "/sites/2406", "/sites/2420", "/sites/2306", "/2412")
+$Sites = @("/sites/627", "/sites/1811", "/sites/2203", "/sites/2406Curtis", "/sites/2420", "/sites/2306", "/2412")
 
 $ErrorActionPreference = "Stop"
 if (-not (Get-Module -ListAvailable Microsoft.Graph.Authentication)) {
