@@ -12,7 +12,8 @@
  *
  * And back the other way, so SharePoint works as a fallback when the app is down
  * (pullPass, every pass, only changes made by people — never this app's own writes):
- *   item edited       → title, due date, status (done / reopened), waiting on, follow up copied to the task
+ *   item edited       → title, due date, status (done / reopened), waiting on, follow up copied to the task;
+ *                       text added at the top of Description becomes a new note entry
  *   item added        → a new task in that list (items created after sync was turned on)
  *   Contact Log row   → a note entry on the task named by its task number; not sent back again
  *
@@ -108,6 +109,7 @@ const TASK_KEYS = {
   completed: ["CompletedDate", "DateCompleted", "Completed Date", "Completed On", "CompletionDate"],
   waitingOn: ["WaitingOn", "Waiting On"],
   followUp: ["FollowUp", "Follow Up", "FollowUpDate"],
+  fullNotes: ["Description", "TaskNotes", "Task Notes", "Body"],   // the whole note log, newest first (what the old flows wrote)
   lastNote: ["LastNote", "Last Note", "LatestNote", "Notes"],
   smartTodoId: ["SmartTodoId", "Smart To Do Id"],
   todoId: ["TodoId", "ToDoID", "To Do ID", "TodoTaskId", "TaskId"],
@@ -172,6 +174,18 @@ const ymdOf = (dt) => (dt && dt.dateTime ? String(dt.dateTime).slice(0, 10) : nu
 const noonUtc = (ymd) => (ymd ? ymd + "T12:00:00Z" : null); // a calendar date that shows as that date in any US zone
 const cap = (s, n) => (s == null ? null : String(s).slice(0, n));
 
+/* A task's whole note log as plain text (To Do bodies can be HTML). */
+function htmlText(h) {
+  return String(h || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function noteText(data) {
+  const b = data.body || {};
+  return b.contentType === "html" ? htmlText(b.content) : String(b.content || "").trim();
+}
+const squash = (t) => String(t || "").replace(/\s+/g, " ").trim();
+
 function stripTags(t) { return String(t || "").replace(/#\w[\w-]*/g, "").replace(/\s{2,}/g, " ").trim(); }
 /* Loose title key: "1811 - Get check to Manny #bills" ≈ "1811- get check to Manny". */
 const titleKey = (t) => stripTags(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -218,6 +232,7 @@ function taskFields(map, task, data, isCreate, reopen = false) {
   set("waitingOn", cap(data.waitingOn || null, 255));
   set("followUp", noonUtc(data.followUp || null));
   const latest = parseNoteLog(data.body && data.body.content)[0];
+  set("fullNotes", cap(noteText(data) || null, 60000));
   set("lastNote", latest ? cap((latest.stamp ? latest.stamp + (latest.who ? " · " + latest.who : "") + "\n" : "") + latest.text, 60000) : null);
   set("smartTodoId", task.id);
   if (isCreate) set("todoId", task.id);
@@ -402,6 +417,10 @@ function spYmd(env, v) {
   const d = new Date(v);
   return isNaN(d) ? null : d.toLocaleDateString("en-CA", { timeZone: tz(env) });
 }
+/* Changed after the cursor? The query asks for "ge" (Graph has no "gt" on fields), so the item
+   at the cursor itself comes back every pass; it was handled already, so skip it. */
+const modMs = (it) => Date.parse((it.fields && it.fields.Modified) || it.lastModifiedDateTime || "") || 0;
+const after = (it, since) => modMs(it) > (Date.parse(since) || 0);
 const isoSec = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 function pullUrl(siteId, listId, cols, since) {
   const sel = [...new Set([...cols.filter(Boolean), "Created", "Modified"])].join(",");
@@ -424,7 +443,7 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
     const since = cur[s.list_id] || isoSec(s.notes_from || Date.now());
     const map = JSON.parse(s.fields || "{}"), lmap = JSON.parse(s.log_fields || "{}");
     qs.push({ s, kind: "task", since, map, lmap, req: { method: "GET", headers: PREFER,
-      url: pullUrl(s.site_id, s.task_list_id, [map.title, map.due, map.status, map.waitingOn, map.followUp, map.smartTodoId, map.todoId], since) } });
+      url: pullUrl(s.site_id, s.task_list_id, [map.title, map.due, map.status, map.waitingOn, map.followUp, map.fullNotes, map.smartTodoId, map.todoId], since) } });
     if (s.log_list_id && lmap.text && lmap.taskNo)
       qs.push({ s, kind: "log", since, map, lmap, req: { method: "GET", headers: PREFER,
         url: pullUrl(s.site_id, s.log_list_id, [lmap.title, lmap.text, lmap.taskNo, lmap.person, lmap.smartTodoId], since) } });
@@ -450,7 +469,7 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
   const load = async (taskId) => {
     if (touched.has(taskId)) return touched.get(taskId);
     const row = await env.DB.prepare("SELECT * FROM tasks WHERE id=?").bind(taskId).first();
-    const t = row ? { row, data: JSON.parse(row.data), prevStatus: JSON.parse(row.data).status, events: [], fieldsChanged: false, newEntries: [], isNew: false } : null;
+    const t = row ? { row, data: JSON.parse(row.data), prevStatus: JSON.parse(row.data).status, events: [], fieldsChanged: false, notesChanged: false, newEntries: [], isNew: false } : null;
     touched.set(taskId, t);
     return t;
   };
@@ -461,7 +480,7 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
     const { s, map } = q;
     const links = new Map((await env.DB.prepare("SELECT task_id,item_id FROM sp_items WHERE list_id=?").bind(s.list_id).all()).results.map((r) => [String(r.item_id), r.task_id]));
     for (const it of q.items) {
-      if (isOurs(env, it)) continue;
+      if (isOurs(env, it) || !after(it, q.since)) continue;
       const f = it.fields || {};
       const taskId = links.get(String(it.id));
       if (taskId) {
@@ -487,6 +506,22 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
           const now = spYmd(env, f[map.followUp]);
           if (now !== (d.followUp || null)) { ch.followUp = { from: d.followUp || null, to: now }; if (now) d.followUp = now; else delete d.followUp; }
         }
+        // Notes typed into the Description column: text added above the existing log becomes
+        // a new entry; any other edit replaces the log with what's in SharePoint.
+        if (map.fullNotes) {
+          const there = htmlText(f[map.fullNotes]), here = noteText(d);
+          if (squash(there) !== squash(here)) {
+            const sq = squash(there), sh = squash(here);
+            if (sh && sq.endsWith(sh)) {
+              const added = there.slice(0, Math.max(0, there.length - here.length)).replace(/[\s─]+$/, "").trim() || sq.slice(0, sq.length - sh.length).replace(/[\s─]+$/, "").trim();
+              if (added) { prependEntry(d, env, added, null); ch.notes = { added: added.slice(0, 200) }; }
+            } else if (there) {
+              d.body = { content: there, contentType: "text" };
+              ch.notes = { replaced: true };
+            }
+            if (ch.notes) t.notesChanged = true;
+          }
+        }
         if (!Object.keys(ch).length) continue;
         t.fieldsChanged = true;
         t.events.push({ kind: "sharepoint-edit", detail: { item: String(it.id), changes: ch } });
@@ -506,7 +541,9 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
         if (map.waitingOn && f[map.waitingOn]) data.waitingOn = String(f[map.waitingOn]).trim();
         if (map.followUp && spYmd(env, f[map.followUp])) data.followUp = spYmd(env, f[map.followUp]);
         normalise(data);
-        const t = { row: { id, list_id: s.list_id }, data, prevStatus: data.status, events: [{ kind: "created", detail: { from: "sharepoint", item: String(it.id) } }], fieldsChanged: true, newEntries: [], isNew: true, itemId: String(it.id) };
+        const notes = map.fullNotes ? htmlText(f[map.fullNotes]) : "";
+        if (notes) data.body = { content: notes, contentType: "text" };
+        const t = { row: { id, list_id: s.list_id }, data, prevStatus: data.status, events: [{ kind: "created", detail: { from: "sharepoint", item: String(it.id) } }], fieldsChanged: true, notesChanged: !!notes, newEntries: [], isNew: true, itemId: String(it.id) };
         touched.set(id, t);
         links.set(String(it.id), id);
         pulled.created++;
@@ -518,7 +555,7 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
     const { s, lmap } = q;
     const known = new Set((await env.DB.prepare("SELECT item_id FROM sp_log_rows WHERE list_id=?").bind(s.list_id).all()).results.map((r) => String(r.item_id)));
     for (const it of q.items) {
-      if (isOurs(env, it) || known.has(String(it.id))) continue;
+      if (isOurs(env, it) || !after(it, q.since) || known.has(String(it.id))) continue;
       const f = it.fields || {};
       if ((Date.parse(f.Created || "") || 0) < (s.notes_from || 0)) continue;
       const text = String(f[lmap.text] || "").trim();
@@ -537,7 +574,7 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
   }
 
   for (const [taskId, t] of touched) {
-    if (!t || (!t.fieldsChanged && !t.newEntries.length)) continue;
+    if (!t || (!t.fieldsChanged && !t.newEntries.length && !t.notesChanged)) continue;
     const { row, data } = t;
     if (!t.isNew) normalise(data, t.prevStatus);
     if (t.prevStatus !== "completed" && data.status === "completed" && !t.isNew) t.events.push({ kind: "completed" });
@@ -549,8 +586,9 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
       stmts.push(markDirtyStmt(env, taskId));
     } else stmts.push(updateTaskStmt(env, taskId, row.list_id, data));
     for (const e of t.events) stmts.push(eventStmt(env, e.kind, taskId, row.list_id, data.title, { via: "sharepoint", ...(e.detail || {}) }));
+    if (t.newEntries.length || t.notesChanged) stmts.push(...notesStmts(env, taskId, row.list_id, data));
+    if (t.notesChanged && !t.isNew) stmts.push(markDirtyStmt(env, taskId));   // new entries go to Contact Log; Description is rewritten in the app's format
     if (t.newEntries.length) {
-      stmts.push(...notesStmts(env, taskId, row.list_id, data));
       // The newest entries are this pass's rows, in order: record them as already in Contact Log.
       const entries = entriesFor(noteRowsOf(env, taskId, data), taskId);
       const mine = entries.slice(-t.newEntries.length);
@@ -559,8 +597,8 @@ export async function pullPass(env, tok, sites, report, budget = 10) {
         const h = await sha256b64u(JSON.stringify(logFields(n.lmap, n.site, { id: taskId }, data, n.itemNo, e)));
         stmts.push(env.DB.prepare("INSERT OR REPLACE INTO sp_log_rows(key,task_id,list_id,item_id,hash,synced_at) VALUES(?,?,?,?,?,?)").bind(e.key, taskId, row.list_id, n.logItemId, h, nowIso()));
       }
-      if (!t.isNew) stmts.push(markDirtyStmt(env, taskId));   // its Last Note column follows
-    } else if (!t.isNew) {
+      if (!t.isNew && !t.notesChanged) stmts.push(markDirtyStmt(env, taskId));   // its Last Note / Description columns follow
+    } else if (!t.isNew && !t.notesChanged) {
       // SharePoint already holds these values: record that, so the push side doesn't rewrite them.
       const site = ready.find((x) => x.list_id === row.list_id);
       const map = JSON.parse(site.fields || "{}");
@@ -590,7 +628,6 @@ export async function syncPass(env, { force = false } = {}) {
   const sites = (await env.DB.prepare("SELECT * FROM sp_sites WHERE enabled=1 AND site_id IS NOT NULL AND task_list_id IS NOT NULL").all()).results;
   if (!sites.length) return { skipped: "no sites enabled" };
   const now = Date.now();
-  const dirty = (await env.DB.prepare(`SELECT * FROM sp_dirty WHERE next_try<=? ORDER BY at LIMIT ${PER_PASS}`).bind(force ? Number.MAX_SAFE_INTEGER : now).all()).results;
   const linking = sites.filter((s) => s.link_state !== "done");
 
   const tok = await appToken(env);
@@ -604,6 +641,7 @@ export async function syncPass(env, { force = false } = {}) {
   // SharePoint → app first, so this pass's push already carries what people changed there.
   try { calls += await pullPass(env, tok, sites, report, Math.min(10, MAX_CALLS - calls - 5)); }
   catch (e) { report.errors.push({ error: "reading SharePoint changes: " + (e.message || e) }); }
+  const dirty = (await env.DB.prepare(`SELECT * FROM sp_dirty WHERE next_try<=? ORDER BY at LIMIT ${PER_PASS}`).bind(force ? Number.MAX_SAFE_INTEGER : now).all()).results;
   if (!dirty.length) return report;
 
   const siteBy = Object.fromEntries(sites.map((s) => [s.list_id, { ...s, map: JSON.parse(s.fields || "{}"), lmap: JSON.parse(s.log_fields || "{}") }]));

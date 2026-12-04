@@ -295,9 +295,26 @@ test("SharePoint → app: edits, new items and Contact Log rows made in SharePoi
   assert.equal(log().length, logsBefore + 1);
   assert.equal((t.body.content.match(/Called Brian from SharePoint/g) || []).length, 1, "note added once");
 
+  // Description carries the whole log, newest first, like the old flows wrote it
+  assert.match(task()[item.id].fields.Description, /^[A-Z][a-z]{2} \d+, \d{4}.*\nCalled Brian from SharePoint/);
+  // typing a note at the top of Description in SharePoint → a new entry, which then gets its own Contact Log row
+  const desc = task()[item.id].fields.Description;
+  mock.state.userEdit("L-task", item.id, { Description: "Gate code changed to 4471.\n\n────────────────────\n\n" + desc });
+  const logs2 = log().length;
+  r = await drain();
+  assert.ok(!r.errors || !r.errors.length, JSON.stringify(r));
+  t = await get();
+  assert.match(t.body.content, /^[A-Z][a-z]{2} \d+, \d{4}[^\n]*\nGate code changed to 4471\.\n\n─+\n\n[A-Z][a-z]{2} \d+, \d{4}.*👤 Manoj\nCalled Brian/, "added above the log as its own entry");
+  assert.equal((t.body.content.match(/Gate code changed/g) || []).length, 1);
+  assert.equal(log().length, logs2 + 1, "the new entry goes to Contact Log once");
+  assert.ok(log().some((x) => x.fields.Notes === "Gate code changed to 4471."));
+  assert.equal((task()[item.id].fields.Description.match(/Gate code changed/g) || []).length, 1, "Description rewritten in the app's format, no doubling");
+  await drain();
+  assert.equal(((await get()).body.content.match(/Gate code changed/g) || []).length, 1, "stable on the next pass");
+
   // a note added in the app afterwards still goes out as its own row
   await call("/api/tasks/T-X/notes", { method: "POST", body: { text: "App note after the fallback." } });
   await drain();
-  assert.equal(log().length, logsBefore + 2);
   assert.ok(log().some((x) => x.fields.Notes === "App note after the fallback."));
+  assert.match(task()[item.id].fields.Description, /^[A-Z][a-z]{2} \d+, \d{4}[^\n]*\nApp note after the fallback\./);
 });

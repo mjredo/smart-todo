@@ -20,6 +20,7 @@ export function startMockGraph(port = 8790) {
       { name: "Status", displayName: "Status", choice: { choices: ["Not Started", "In Progress", "Completed", "Cancelled"] } },
       { name: "WaitingOn", displayName: "Waiting On", text: {} },
       { name: "LastNote", displayName: "Last Note", text: { allowMultipleLines: true } },
+      { name: "Description", displayName: "Description", text: { allowMultipleLines: true } },
       { name: "SmartTodoId", displayName: "SmartTodoId", text: {} },
       { name: "TodoId", displayName: "TodoId", text: {} },
       { name: "Created", displayName: "Created", dateTime: {}, readOnly: true },

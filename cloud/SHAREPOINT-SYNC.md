@@ -171,9 +171,13 @@ app or Cloudflare is down. Every 2-minute pass first reads what changed on each 
 |---|---|
 | Task item: title, due date, waiting on, follow up edited | Copied to the task (history shows "sharepoint-edit") |
 | Task item: status set to Completed / Cancelled, or back to open | Task completed, or reopened |
+| Text typed at the top of the task's Description | A new note entry (then its own Contact Log row); any other Description edit replaces the log |
 | New task item (created after sync was turned on) | New task in that list, linked to the item |
 | New Contact Log row with a Task No | A note entry on that task (person from the Person column). It is recorded as already in Contact Log, so it isn't posted again |
 
+- **Description holds the whole note log**, newest first with dividers, exactly as the old
+  flows wrote it, so a task item (open or completed) keeps its history. Each entry is also
+  its own Contact Log row, with **TaskNo** = the task's SharePoint item ID.
 - Only people's changes are read. The app's own writes are recognised by `lastModifiedBy`
   (the Smart To Do app id) and skipped, so nothing echoes.
 - Each site has a cursor in `sp_state` (`pull:<listId>`), starting when sync was turned on.
