@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smart-todo-mcp",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "observability": { "enabled": true },
+  // Calls Smart To Do Cloud directly, Worker to Worker (no public hop).
+  "services": [{ "binding": "ST", "service": "smart-todo" }]
+  // secrets (npx wrangler secret put …):
+  //   ST_TOKEN  an st_… API token from Smart To Do Cloud (Passkeys & backup → API tokens → name it "Claude")
+  //   MCP_KEY   a long random string; it is the secret part of the connector URL
+}

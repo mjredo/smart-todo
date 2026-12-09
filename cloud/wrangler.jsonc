@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smart-todo",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-27",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "triggers": { "crons": ["* * * * *", "*/2 * * * *"] }, // reminders · SharePoint sync
+  "d1_databases": [
+    { "binding": "DB", "database_name": "smart_todo", "database_id": "ed1cd216-3564-423b-9f35-e773473cdf5d", "migrations_dir": "migrations" }
+  ],
+  // Uploaded attachments. To switch to R2 later (bigger files, cheaper): enable R2 in the
+  // dashboard, create a bucket, and add  "r2_buckets": [{ "binding": "FILES", "bucket_name": "smart-todo-files" }]
+  "kv_namespaces": [{ "binding": "FILE_KV", "id": "70232f35228e4720ac3a990d24d970ae" }],
+  "vars": {
+    "PUBLIC_URL": "https://smart-todo.mrnarang.workers.dev",
+    "VAPID_PUBLIC_KEY": "BI0kkaj5az11QjBqBiAim5ZIN2PAhxXiiceHdC-yNoCdUKL0-ckb9JhcWim4Cx5ZxdGYA3SnTFroLbsSbnNkv3U",
+    "VAPID_SUBJECT": "https://smart-todo.mrnarang.workers.dev/",
+    "TIMEZONE": "America/Los_Angeles",
+    // SharePoint sync: the existing "Smart To Do" Entra app (app-only, Sites.Selected)
+    "TENANT_ID": "16cb84d0-6951-4257-b7aa-80657cdaebb5",
+    "CLIENT_ID": "cce7b33a-e049-4ee1-9859-a8d6a6b38a0e"
+  }
+  // secrets (wrangler secret put): SETUP_CODE, VAPID_PRIVATE_KEY, ACTION_SECRET, CLIENT_SECRET (SharePoint)  — values in .secrets.txt (git-ignored)
+}
