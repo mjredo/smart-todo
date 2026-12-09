@@ -1,5 +1,5 @@
 /* Smart To Do Cloud - service worker (app shell only; never touches /api) */
-const CACHE = "smarttodo-cloud-v9";
+const CACHE = "smarttodo-cloud-v10";
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./icon-180.png"

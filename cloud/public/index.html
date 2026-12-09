@@ -1979,7 +1979,7 @@ async function flushOutbox(){
   const stillPending=new Set(outbox.map(o=>o.taskId||o.tempId));
   TASKS.forEach(t=>{if(!stillPending.has(t.id))delete t._pending;});
   if(!isOffline()&&!outbox.length)markSynced();
-  cacheData();updateNetUI();applyAndRender();if(detailTask)fillDetail(detailTask);
+  cacheData();updateNetUI();applyAndRender();if(detailTask&&detailSig(detailTask)!==_detailSig)fillDetail(detailTask);
   }finally{_flushing=false;}
   if(_flushAgain){_flushAgain=false;flushOutbox();}   // a trigger arrived mid-flush — run once more
 }
@@ -2905,7 +2905,7 @@ function sizeTitleSoon(ta){
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{if(ta.isConnected)autoGrow(ta);}).catch(()=>{});
 }
 function openDetail(t){
-  detailTask=t;fillDetail(t);$("#detail").classList.add("open");$("#scrim").classList.add("on");
+  detailTask=t;NOTE_SHOWN.delete(t.id);$("#detailBody").dataset.tid="";fillDetail(t);$("#detail").classList.add("open");$("#scrim").classList.add("on");
   const ta=$("#detailBody .dtitlerow textarea");if(ta)sizeTitleSoon(ta);   // re-measure now that it's on screen
 }
 function closeDetail(){detailTask=null;$("#detail").classList.remove("open");if(!$("#filterPop").classList.contains("open"))$("#scrim").classList.remove("on");}
@@ -2918,7 +2918,13 @@ function fillDetail(t){
   const created=t.createdDateTime?new Date(t.createdDateTime).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}):"";
   const spr=SP_REFS[t.id];
   $("#detailMeta").textContent=[t.num!=null?"Task №"+t.num:"",spr?"SharePoint "+spr.label+"-"+spr.itemId:"",created?"Created "+created:""].filter(Boolean).join(" · ");
-  const b=$("#detailBody");b.innerHTML="";
+  /* Redrawing the task that's already open (auto-refresh, a sync finishing, a chip tap)
+     must not throw you back to the top: keep the scroll position across the rebuild. */
+  const b=$("#detailBody");
+  const same=b.dataset.tid===t.id,keepTop=same?b.scrollTop:0;
+  b.dataset.tid=t.id;b.innerHTML="";
+  if(same)requestAnimationFrame(()=>{if(b.dataset.tid===t.id&&Math.abs(b.scrollTop-keepTop)>2)b.scrollTop=keepTop;});   // after the title re-measures
+  _detailSig=detailSig(t);
 
   const head=el("div","dtitlerow");
   const ck=el("button","ck"+(t.status==="completed"?"":""));if(t.status==="completed")ck.classList.add("on");
@@ -3048,6 +3054,15 @@ function fillDetail(t){
   renderNoteTimeline(view,t,parseNoteLog(bodyText(t)),{onEditAll:rawEdit});
   nWrap.appendChild(nHead);nWrap.appendChild(view);
   b.appendChild(nWrap);
+  if(same)b.scrollTop=keepTop;                         // same frame as the rebuild: no visible jump
+}
+/* What the open panel shows, as one string — the background refresh compares it and
+   leaves the panel alone when nothing about this task changed. */
+let _detailSig="";
+const NOTE_SHOWN=new Map();                            // how many note entries you'd opened, per task
+function detailSig(t){
+  try{return JSON.stringify([t,SP_REFS[t.id]||null,(FOCUS&&FOCUS.lists||[]).map(l=>inFocus(t,l.id)?1:0),
+    taskRounds(t.id).map(r=>[r.ms,r.closedAt||0]),timerOn(t.id)]);}catch(_){return String(Math.random());}
 }
 /* ---------------- voice notes (on-device dictation via the Web Speech API) ----------
    Chrome/Edge on Android + desktop. Needs a secure context (https or localhost) and
@@ -3823,7 +3838,7 @@ boot();
 /* Which copy of the app is actually running. A stale service-worker/browser copy looks
    exactly like a change that never shipped, so the build is on screen (sidebar, under
    Maintenance) and in the console to settle that question in one glance. */
-const APP_BUILD="cloud-5 — keeps SharePoint titles + status";
+const APP_BUILD="cloud-6 — open task keeps its place on refresh";
 try{$("#buildTag").textContent="Build "+APP_BUILD;console.log("Smart To Do build",APP_BUILD);}catch(_){}
 if("serviceWorker" in navigator)window.addEventListener("load",()=>{
   const had=!!navigator.serviceWorker.controller;      // false on the very first install — not an update
@@ -3860,7 +3875,7 @@ async function autoRefresh(why){
     if(detailTask){
       const t=TASKS.find(x=>x.id===detailTask.id);
       if(!t)closeDetail();
-      else{detailTask=t;if(!$("#detail").contains(document.activeElement))fillDetail(t);}
+      else{detailTask=t;if(!$("#detail").contains(document.activeElement)&&detailSig(t)!==_detailSig)fillDetail(t);}
     }
     cacheData();markSynced();
     refreshInboxCount(); refreshSpRefs();
@@ -4027,7 +4042,7 @@ function noteCard(e,opts){
 function renderNoteTimeline(view,t,entries,opts){
   view.innerHTML="";
   if(!entries.length){const e=el("div","notesview");e.setAttribute("data-empty","No notes yet — “Add entry” stamps the date & time.");e.onclick=()=>openNoteEntry(t);view.appendChild(e);return;}
-  let shown=Math.min(5,entries.length);
+  let shown=Math.min(Math.max(5,NOTE_SHOWN.get(t.id)||0),entries.length);
   const save=list=>patchTask(t,{body:{content:buildNoteLog(list),contentType:"text"}});
   const draw=()=>{
     view.innerHTML="";
@@ -4036,7 +4051,7 @@ function renderNoteTimeline(view,t,entries,opts){
       onDelete:()=>{if(!confirm("Delete this note entry?"))return;const list=entries.slice();list.splice(i,1);save(list);}
     })));
     const foot=el("div","dactions");foot.style.padding="0";
-    if(shown<entries.length){const m=el("button","btn2 sm nmore",`Show ${Math.min(10,entries.length-shown)} older (${entries.length-shown} more)`);m.onclick=()=>{shown=Math.min(entries.length,shown+10);draw();};foot.appendChild(m);}
+    if(shown<entries.length){const m=el("button","btn2 sm nmore",`Show ${Math.min(10,entries.length-shown)} older (${entries.length-shown} more)`);m.onclick=()=>{shown=Math.min(entries.length,shown+10);NOTE_SHOWN.set(t.id,shown);draw();};foot.appendChild(m);}
     if(opts&&opts.onEditAll){const a=el("button","btn2 sm","Edit all as text");a.onclick=opts.onEditAll;foot.appendChild(a);}
     view.appendChild(foot);
   };
